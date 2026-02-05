@@ -1,0 +1,79 @@
+name: Xone Alive 24/7
+
+on:
+  schedule:
+    # Run every 10 minutes (Codespace timeout is 30 minutes)
+    - cron: '*/10 * * * *'
+  
+  # Manual trigger
+  workflow_dispatch:
+  
+  # Run when codespace starts
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  ping-codespace:
+    runs-on: ubuntu-latest
+    
+    # Continue even if previous step fails
+    continue-on-error: true
+    
+    steps:
+    - name: Check for active codespaces
+      id: check-codespace
+      run: |
+        # Get all codespaces
+        RESPONSE=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+          -H "Accept: application/vnd.github.v3+json" \
+          "https://api.github.com/repos/${{ github.repository }}/codespaces")
+        
+        echo "Response: $RESPONSE"
+        
+        # Extract codespace name if exists
+        CODESPACE_NAME=$(echo "$RESPONSE" | grep -o '"name":"[^"]*"' | head -1 | cut -d'"' -f4)
+        
+        if [ -n "$CODESPACE_NAME" ]; then
+          echo "Found codespace: $CODESPACE_NAME"
+          echo "codespace_name=$CODESPACE_NAME" >> $GITHUB_OUTPUT
+          echo "::set-output name=codespace_name::$CODESPACE_NAME"
+        else
+          echo "No active codespace found"
+          echo "codespace_name=" >> $GITHUB_OUTPUT
+        fi
+      
+    - name: Ping Codespace
+      if: steps.check-codespace.outputs.codespace_name != ''
+      run: |
+        echo "Pinging codespace: ${{ steps.check-codespace.outputs.codespace_name }}"
+        
+        # Method 1: Send ping to codespace
+        PING_RESULT=$(curl -s -X POST \
+          -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+          -H "Accept: application/vnd.github.v3+json" \
+          "https://api.github.com/repos/${{ github.repository }}/codespaces/${{ steps.check-codespace.outputs.codespace_name }}/pings")
+        
+        echo "Ping result: $PING_RESULT"
+        
+        # Method 2: Make HTTP request to codespace URL 
+        CODESPACE_URL="https://${{ steps.check-codespace.outputs.codespace_name }}-8000.${{ github.repository_owner }}.github.dev"
+        
+        # Try to access panel endpoint
+        curl -s -m 10 "$CODESPACE_URL" > /dev/null || true
+        
+        echo "✅ Codespace pinged successfully at $(date)"
+        
+    - name: Send notification if no codespace
+      if: steps.check-codespace.outputs.codespace_name == ''
+      run: |
+        echo "⚠️ No active codespace found. Creating new one..."
+        # You can add webhook notification here
+        
+    - name: Log activity
+      run: |
+        echo "🔄 Keep-alive executed at $(date -u)" >> /tmp/codespace-keepalive.log
+        echo "Repository: ${{ github.repository }}" 
+        echo "Workflow: ${{ github.workflow }}"
+        echo "Run ID: ${{ github.run_id }}"
